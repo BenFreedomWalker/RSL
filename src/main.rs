@@ -36,11 +36,11 @@ fn device_name() -> String {
         .replace('\r', "_")
 }
 
-fn discover_devices() -> io::Result<Vec<Device>> {
+fn discover_devices(udp_port: u16) -> io::Result<Vec<Device>> {
     let socket = UdpSocket::bind(("0.0.0.0", 0))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
-    socket.send_to(DISCOVER, ("255.255.255.255", UDP_PORT))?;
+    socket.send_to(DISCOVER, ("255.255.255.255", udp_port))?;
 
     let mut devices = Vec::new();
     let deadline = std::time::Instant::now() + Duration::from_millis(900);
@@ -106,14 +106,14 @@ fn handle_client(stream: TcpStream, output: Arc<Mutex<io::Stdout>>) {
     eprintln!("RSL: stream from {} closed", sender);
 }
 
-fn listen(port: u16) -> io::Result<()> {
+fn listen(tcp_port: u16, udp_port: u16) -> io::Result<()> {
     let name = device_name();
-    let tcp = TcpListener::bind(("0.0.0.0", port))?;
-    let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))?;
+    let tcp = TcpListener::bind(("0.0.0.0", tcp_port))?;
+    let udp = UdpSocket::bind(("0.0.0.0", udp_port))?;
     udp.set_read_timeout(Some(Duration::from_millis(500)))?;
 
-    println!("RSL receiver: {} (TCP {})", name, port);
-    println!("Discovery: UDP {}", UDP_PORT);
+    println!("RSL receiver: {} (TCP {})", name, tcp_port);
+    println!("Discovery: UDP {}", udp_port);
     println!("Listening for LAN senders. Press Ctrl+C to stop.");
 
     let discovery_name = name.clone();
@@ -122,7 +122,7 @@ fn listen(port: u16) -> io::Result<()> {
         loop {
             match udp.recv_from(&mut buffer) {
                 Ok((size, source)) if &buffer[..size] == DISCOVER => {
-                    let response = format!("RSL_DEVICE {} {}", discovery_name, port);
+                    let response = format!("RSL_DEVICE {} {}", discovery_name, tcp_port);
                     let _ = udp.send_to(response.as_bytes(), source);
                 }
                 Ok(_) => {}
@@ -158,43 +158,77 @@ fn send_to(device: &Device) -> io::Result<()> {
     Ok(())
 }
 
+fn parse_port(value: &str) -> u16 {
+    match value.parse::<u16>() {
+        Ok(port) if port != 0 => port,
+        _ => {
+            eprintln!("Invalid port '{}'. Use a port from 1 to 65535.", value);
+            std::process::exit(2);
+        }
+    }
+}
+
 fn usage() {
-    println!("Receive Send Log (RSL) 0.1.0\n");
-    println!("Usage:");
-    println!("  rsl --listen [port]      Run a receiver (default: {})", TCP_PORT);
-    println!("  rsl --list-devices       Find receivers on the LAN");
-    println!("  rsl --send-to <number>   Send stdin to a discovered receiver");
-    println!("  rsl --send-to <ip:port>  Send stdin to a specific receiver");
-    println!("  rsl --help               Show this help");
-    println!("\nExample:");
-    println!("  ffmpeg -i input.mp4 output.mp4 2>&1 | rsl --send-to 1");
+    println!("Receive Send Log (RSL) 0.1.0\\n");
+    println!("USAGE:");
+    println!("  rsl --listen");
+    println!("      Start listening for incoming logs.");
+    println!("  rsl --list-devices");
+    println!("      Find available receivers on the LAN.");
+    println!("  rsl --send-to <DEVICE_NUMBER>");
+    println!("      Send stdin to a discovered receiver.");
+    println!("  rsl --send-to <IP:PORT>");
+    println!("      Send stdin directly to an IP address.");
+    println!("  rsl --help");
+    println!("      Show this help.");
+    println!("\\nDEFAULT PORTS:");
+    println!("  TCP {}  Log streaming", TCP_PORT);
+    println!("  UDP {}  Automatic device discovery", UDP_PORT);
+    println!("\\nAUTOMATIC USAGE:");
+    println!("  Receiver:");
+    println!("    rsl --listen");
+    println!("  Sender:");
+    println!("    echo hello | rsl --send-to 1");
+    println!("  Device discovery and communication automatically use");
+    println!("  the default ports above. No port configuration is needed.");
+    println!("\\nCUSTOM PORTS (OPTIONAL):");
+    println!("  These options are only needed if you want to change");
+    println!("  the default ports manually.");
+    println!("  rsl --listen <TCP_PORT> <UDP_PORT>");
+    println!("  rsl --list-devices <UDP_PORT>");
+    println!("  rsl --send-to <DEVICE_NUMBER> <UDP_PORT>");
+    println!("\\nEXAMPLES:");
+    println!("  rsl --listen 50000 50001");
+    println!("  rsl --list-devices 50001");
+    println!("  echo hello | rsl --send-to 1 50001");
+    println!("  echo hello | rsl --send-to 192.168.1.10:50000");
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("--listen") => {
+            if args.len() > 3 {
+                usage();
+                std::process::exit(2);
+            }
+            let tcp_port = args.get(1).map(|v| parse_port(v)).unwrap_or(TCP_PORT);
+            let udp_port = args.get(2).map(|v| parse_port(v)).unwrap_or(UDP_PORT);
+            listen(tcp_port, udp_port)
+        }
+        Some("--list-devices") => {
             if args.len() > 2 {
                 usage();
                 std::process::exit(2);
             }
-            let port = match args.get(1) {
-                Some(value) => match value.parse::<u16>() {
-                    Ok(port) if port != 0 => port,
-                    _ => {
-                        eprintln!("Invalid port '{}'. Use a port from 1 to 65535.", value);
-                        std::process::exit(2);
-                    }
-                },
-                None => TCP_PORT,
-            };
-            listen(port)
+            let udp_port = args.get(1).map(|v| parse_port(v)).unwrap_or(UDP_PORT);
+            discover_devices(udp_port).map(|devices| list_devices(&devices))
         }
-        Some("--list-devices") => discover_devices().map(|devices| list_devices(&devices)),
-        Some("--send-to") if args.len() >= 2 => {
+        Some("--send-to") if args.len() >= 2 && args.len() <= 3 => {
             let target = &args[1];
+            let udp_port = args.get(2).map(|v| parse_port(v)).unwrap_or(UDP_PORT);
             let device = if let Ok(index) = target.parse::<usize>() {
-                match discover_devices() {
+                match discover_devices(udp_port) {
                     Ok(devices) => {
                         if index == 0 || index > devices.len() {
                             eprintln!("RSL: device number {} was not found.", index);
@@ -208,10 +242,14 @@ fn main() {
                     }
                 }
             } else {
+                if args.len() == 3 {
+                    eprintln!("The UDP port is only used with a discovered device number.");
+                    std::process::exit(2);
+                }
                 match target.parse::<SocketAddr>() {
                     Ok(addr) => Device { name: addr.to_string(), addr },
                     Err(_) => {
-                        eprintln!("Invalid target '{}'. Use a device number or IP:port.", target);
+                        eprintln!("Invalid target '{}'. Use a device number or IP:PORT.", target);
                         return;
                     }
                 }
