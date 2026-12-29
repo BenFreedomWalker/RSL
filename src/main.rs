@@ -1,6 +1,7 @@
 use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, UdpSocket, TcpListener, TcpStream};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -19,7 +20,20 @@ fn device_name() -> String {
     env::var("RSL_NAME")
         .or_else(|_| env::var("COMPUTERNAME"))
         .or_else(|_| env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "RSL-device".to_string())
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            Command::new("hostname")
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+                .filter(|name| !name.is_empty())
+        })
+        .unwrap_or_else(|| "RSL-device".to_string())
+        .replace(' ', "_")
+        .replace('\n', "_")
+        .replace('\r', "_")
 }
 
 fn discover_devices() -> io::Result<Vec<Device>> {
@@ -92,13 +106,14 @@ fn handle_client(stream: TcpStream, output: Arc<Mutex<io::Stdout>>) {
     eprintln!("RSL: stream from {} closed", sender);
 }
 
-fn listen() -> io::Result<()> {
-    let name = device_name().replace(' ', "_").replace('\n', "_").replace('\r', "_");
-    let tcp = TcpListener::bind(("0.0.0.0", TCP_PORT))?;
+fn listen(port: u16) -> io::Result<()> {
+    let name = device_name();
+    let tcp = TcpListener::bind(("0.0.0.0", port))?;
     let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))?;
     udp.set_read_timeout(Some(Duration::from_millis(500)))?;
 
-    println!("RSL receiver: {} (TCP {})", name, TCP_PORT);
+    println!("RSL receiver: {} (TCP {})", name, port);
+    println!("Discovery: UDP {}", UDP_PORT);
     println!("Listening for LAN senders. Press Ctrl+C to stop.");
 
     let discovery_name = name.clone();
@@ -107,7 +122,7 @@ fn listen() -> io::Result<()> {
         loop {
             match udp.recv_from(&mut buffer) {
                 Ok((size, source)) if &buffer[..size] == DISCOVER => {
-                    let response = format!("RSL_DEVICE {} {}", discovery_name, TCP_PORT);
+                    let response = format!("RSL_DEVICE {} {}", discovery_name, port);
                     let _ = udp.send_to(response.as_bytes(), source);
                 }
                 Ok(_) => {}
@@ -137,7 +152,7 @@ fn listen() -> io::Result<()> {
 fn send_to(device: &Device) -> io::Result<()> {
     let mut stream = TcpStream::connect_timeout(&device.addr, Duration::from_secs(5))?;
     stream.set_nodelay(true)?;
-    writeln!(stream, "RSL1 {}", device_name().replace(' ', "_").replace('\n', "_").replace('\r', "_"))?;
+    writeln!(stream, "RSL1 {}", device_name())?;
     io::copy(&mut io::stdin().lock(), &mut stream)?;
     stream.flush()?;
     Ok(())
@@ -146,7 +161,7 @@ fn send_to(device: &Device) -> io::Result<()> {
 fn usage() {
     println!("Receive Send Log (RSL) 0.1.0\n");
     println!("Usage:");
-    println!("  rsl --listen             Run a receiver");
+    println!("  rsl --listen [port]      Run a receiver (default: {})", TCP_PORT);
     println!("  rsl --list-devices       Find receivers on the LAN");
     println!("  rsl --send-to <number>   Send stdin to a discovered receiver");
     println!("  rsl --send-to <ip:port>  Send stdin to a specific receiver");
@@ -158,7 +173,23 @@ fn usage() {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("--listen") => listen(),
+        Some("--listen") => {
+            if args.len() > 2 {
+                usage();
+                std::process::exit(2);
+            }
+            let port = match args.get(1) {
+                Some(value) => match value.parse::<u16>() {
+                    Ok(port) if port != 0 => port,
+                    _ => {
+                        eprintln!("Invalid port '{}'. Use a port from 1 to 65535.", value);
+                        std::process::exit(2);
+                    }
+                },
+                None => TCP_PORT,
+            };
+            listen(port)
+        }
         Some("--list-devices") => discover_devices().map(|devices| list_devices(&devices)),
         Some("--send-to") if args.len() >= 2 => {
             let target = &args[1];
