@@ -169,7 +169,7 @@ fn parse_port(value: &str) -> u16 {
 }
 
 fn usage() {
-    println!("Receive Send Log (RSL) 0.1.0\\n");
+    println!("Receive Send Log (RSL) 0.1.0\n");
     println!("USAGE:");
     println!("  rsl --listen");
     println!("      Start listening for incoming logs.");
@@ -181,23 +181,23 @@ fn usage() {
     println!("      Send stdin directly to an IP address.");
     println!("  rsl --help");
     println!("      Show this help.");
-    println!("\\nDEFAULT PORTS:");
+    println!("\nDEFAULT PORTS:");
     println!("  TCP {}  Log streaming", TCP_PORT);
     println!("  UDP {}  Automatic device discovery", UDP_PORT);
-    println!("\\nAUTOMATIC USAGE:");
+    println!("\nAUTOMATIC USAGE:");
     println!("  Receiver:");
     println!("    rsl --listen");
     println!("  Sender:");
     println!("    echo hello | rsl --send-to 1");
     println!("  Device discovery and communication automatically use");
     println!("  the default ports above. No port configuration is needed.");
-    println!("\\nCUSTOM PORTS (OPTIONAL):");
+    println!("\nCUSTOM PORTS (OPTIONAL):");
     println!("  These options are only needed if you want to change");
     println!("  the default ports manually.");
     println!("  rsl --listen <TCP_PORT> <UDP_PORT>");
     println!("  rsl --list-devices <UDP_PORT>");
     println!("  rsl --send-to <DEVICE_NUMBER> <UDP_PORT>");
-    println!("\\nEXAMPLES:");
+    println!("\nEXAMPLES:");
     println!("  rsl --listen 50000 50001");
     println!("  rsl --list-devices 50001");
     println!("  echo hello | rsl --send-to 1 50001");
