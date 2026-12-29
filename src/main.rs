@@ -93,7 +93,7 @@ fn handle_client(stream: TcpStream, output: Arc<Mutex<io::Stdout>>) {
 }
 
 fn listen() -> io::Result<()> {
-    let name = device_name().replace([' ', '\n', '\r'], "_");
+    let name = device_name().replace(' ', "_").replace('\n', "_").replace('\r', "_");
     let tcp = TcpListener::bind(("0.0.0.0", TCP_PORT))?;
     let udp = UdpSocket::bind(("0.0.0.0", UDP_PORT))?;
     udp.set_read_timeout(Some(Duration::from_millis(500)))?;
@@ -137,7 +137,7 @@ fn listen() -> io::Result<()> {
 fn send_to(device: &Device) -> io::Result<()> {
     let mut stream = TcpStream::connect_timeout(&device.addr, Duration::from_secs(5))?;
     stream.set_nodelay(true)?;
-    writeln!(stream, "RSL1 {}", device_name().replace([' ', '\n', '\r'], "_"))?;
+    writeln!(stream, "RSL1 {}", device_name().replace(' ', "_").replace('\n', "_").replace('\r', "_"))?;
     io::copy(&mut io::stdin().lock(), &mut stream)?;
     stream.flush()?;
     Ok(())
