@@ -1,0 +1,10 @@
+[package]
+name = "rsl"
+version = "0.1.0"
+edition = "2021"
+description = "Receive Send Log - lightweight LAN log streaming"
+license = "MIT"
+
+[[bin]]
+name = "rsl"
+path = "src/main.rs"
